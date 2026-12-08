@@ -52,6 +52,7 @@ final class RouteRunMatcherTests: XCTestCase {
         reversed: Bool = false,
         speed: Float = 3,
         wander: Float = 0.3,
+        heightDrift: Float = 0,
         detour: (from: Float, to: Float, offset: Float)? = nil
     ) -> Result {
         var arc: [Float] = [0]
@@ -105,12 +106,15 @@ final class RouteRunMatcherTests: XCTestCase {
             var offset = wander * sin(t * 0.7)
             if let detour, s >= detour.from, s <= detour.to { offset += detour.offset }
 
-            matcher.update(camera: p + normal * offset, dt: dt)
+            // Height error that builds up after the start, over the first 50 m run.
+            let rise = SIMD3<Float>(0, heightDrift * min(1, abs(s - (reversed ? total : 0)) / 50), 0)
+
+            matcher.update(camera: p + rise + normal * offset, dt: dt)
 
             // Where the corrected display draws the route point that truly lies under the runner.
             let shown = matcher.correction.apply(misplaced(p) + drop) - drop
             errors.append(simd_length(SIMD2(shown.x - p.x, shown.z - p.z)))
-            verticalErrors.append(abs(shown.y - p.y))
+            verticalErrors.append(abs(shown.y - (p.y + rise.y)))
             maxProgressError = max(maxProgressError, abs(matcher.progressMeters - s))
         }
 
@@ -166,9 +170,17 @@ final class RouteRunMatcherTests: XCTestCase {
         XCTAssertLessThan(r.medianError, 1.0)
     }
 
-    func test_heightError_isCorrected() {
+    func test_heightErrorBuildingDuringRun_isCorrected() {
+        for drift: Float in [2, -2] {
+            let r = simulate(curvy, heightDrift: drift)
+            XCTAssertLessThan(r.medianVerticalError, 0.5, "drift: \(drift)")
+        }
+    }
+
+    /// The height the route sat at when the run started (e.g. after a manual nudge) is kept.
+    func test_heightOffsetAtStart_isKept() {
         let r = simulate(curvy, shift: SIMD3(0, 2, 0))
-        XCTAssertLessThan(r.medianVerticalError, 0.5)
+        XCTAssertEqual(r.medianVerticalError, 2, accuracy: 0.1)
     }
 
     func test_preciseMode_limitsTotalCorrection() {
